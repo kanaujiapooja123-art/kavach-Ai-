@@ -1,0 +1,237 @@
+
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>KAVACH AI — Demo Prototype</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 16px; background:#f7f9fc; color:#111; }
+    header { display:flex; align-items:center; gap:12px; }
+    h1 { font-size:20px; margin:0; }
+    .container { display:grid; grid-template-columns: 1fr 420px; gap:16px; margin-top:12px; }
+    .card { background:white; padding:12px; border-radius:8px; box-shadow:0 1px 6px rgba(20,30,50,0.06); }
+    .small { font-size:13px; color:#555; }
+    .device { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+    .badge { padding:6px 8px; border-radius:6px; font-weight:600; }
+    .green { background:#e6fff0; color:#1a9b5e; }
+    .yellow { background:#fff7e6; color:#b37b00; }
+    .red { background:#ffecec; color:#c0392b; }
+    #alerts { max-height:240px; overflow:auto; margin-top:8px; }
+    button { padding:8px 10px; border-radius:6px; border:0; cursor:pointer; }
+    .btn-primary { background:#1766ff; color:white; }
+    .btn-danger { background:#d14242; color:white; }
+    .controls { display:flex; gap:8px; margin-top:8px; }
+    .legend { display:flex; gap:8px; margin-top:8px; align-items:center; }
+    .legend div { display:flex; gap:6px; align-items:center; }
+    .dot { width:10px; height:10px; border-radius:50%; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>KAVACH AI — Demo Prototype</h1>
+    <div class="small">Simple offline demo for Avishkar poster (simulator + rule-based detection)</div>
+  </header>
+
+  <div class="container">
+    <div class="card">
+      <h3>Device: Demo-Home-1</h3>
+      <div class="small">Location: Hostel Room — Simulator mode</div>
+
+      <div style="margin-top:12px">
+        <canvas id="chart" height="150"></canvas>
+      </div>
+
+      <div class="legend">
+        <div><div class="dot" style="background:#1f77b4"></div>Current (A)</div>
+        <div><div class="dot" style="background:#ff7f0e"></div>Voltage (V)</div>
+        <div><div class="dot" style="background:#2ca02c"></div>Temp (°C)</div>
+        <div><div class="dot" style="background:#d62728"></div>Gas (PPM)</div>
+      </div>
+
+      <div class="controls">
+        <button id="start" class="btn-primary">Start Simulation</button>
+        <button id="stop">Stop</button>
+        <button id="inject" class="btn-danger">Inject Fault</button>
+      </div>
+
+      <div style="margin-top:12px">
+        <strong>Latest readings</strong>
+        <div id="latest" class="small" style="margin-top:6px">—</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Status</h3>
+      <div class="device">
+        <div>Risk Level</div>
+        <div id="riskBadge" class="badge green">LOW</div>
+      </div>
+
+      <div style="margin-top:8px">
+        <strong>Alerts</strong>
+        <div id="alerts" class="small"></div>
+      </div>
+
+      <div style="margin-top:10px">
+        <strong>Explainability</strong>
+        <div id="explain" class="small" style="margin-top:6px">No alerts</div>
+      </div>
+
+      <div style="margin-top:12px">
+        <strong>What to do</strong>
+        <ul class="small">
+          <li>For electrical risk: switch off non-essential appliances and call an electrician.</li>
+          <li>For gas risk: evacuate, ventilate, shut the gas valve and call emergency services.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+<script>
+// Simple offline simulator + rule-based detector
+
+const ctx = document.getElementById('chart').getContext('2d');
+
+let labels = []; // timestamps
+let datasets = {
+  current: [], voltage: [], temp: [], gas: []
+};
+const maxPoints = 40;
+
+const chart = new Chart(ctx, {
+  type: 'line',
+  data: {
+    labels: labels,
+    datasets: [
+      { label: 'Current (A)', data: datasets.current, borderColor:'#1f77b4', tension:0.3, pointRadius:0 },
+      { label: 'Voltage (V)', data: datasets.voltage, borderColor:'#ff7f0e', tension:0.3, pointRadius:0 },
+      { label: 'Temp (°C)', data: datasets.temp, borderColor:'#2ca02c', tension:0.3, pointRadius:0, yAxisID:'temp' },
+      { label: 'Gas (PPM)', data: datasets.gas, borderColor:'#d62728', tension:0.3, pointRadius:0, yAxisID:'gas' },
+    ]
+  },
+  options: {
+    animation:false,
+    scales: {
+      y: { display:true, position:'left', title:{display:true, text:'Current/Voltage'} },
+      temp: { type:'linear', display:false, position:'right' },
+      gas: { type:'linear', display:false, position:'right' }
+    },
+    plugins: { legend: { display:false } }
+  }
+});
+
+let running = false;
+let intervalId = null;
+let last = { current:0, voltage:230, temp:28, gas:50 };
+
+function pushReading(r) {
+  const ts = new Date().toLocaleTimeString();
+  labels.push(ts);
+  if(labels.length>maxPoints) { labels.shift(); datasets.current.shift(); datasets.voltage.shift(); datasets.temp.shift(); datasets.gas.shift(); }
+  datasets.current.push(r.current); datasets.voltage.push(r.voltage); datasets.temp.push(r.temp); datasets.gas.push(r.gas);
+  chart.update();
+  document.getElementById('latest').innerText = `Current: ${r.current.toFixed(2)} A, Voltage: ${r.voltage.toFixed(1)} V, Temp: ${r.temp.toFixed(1)}°C, Gas: ${r.gas.toFixed(1)} ppm`;
+  runDetector(r);
+}
+
+function normalRandom(mean, sd) {
+  return mean + sd * (Math.random()*2-1);
+}
+
+function simulateStep(inject=false) {
+  // small random noise
+  let cur = Math.max(0.1, last.current + normalRandom(0, 0.15));
+  let volt = Math.max(180, last.voltage + normalRandom(0, 0.8));
+  let temp = Math.max(18, last.temp + normalRandom(0, 0.2));
+  let gas = Math.max(1, last.gas + normalRandom(0, 1.5));
+
+  if(inject) {
+    // create an electrical fault pattern + gas spike occasionally
+    cur += (Math.random()*6 + 4); // sudden spike
+    temp += (Math.random()*8 + 6);
+    gas += (Math.random()*80 + 40);
+    volt -= (Math.random()*30 + 10); // dip
+  }
+
+  last = { current:cur, voltage:volt, temp:temp, gas:gas };
+  pushReading(last);
+}
+
+document.getElementById('start').onclick = () => {
+  if(running) return;
+  running = true;
+  intervalId = setInterval(()=> simulateStep(false), 800);
+};
+
+document.getElementById('stop').onclick = () => {
+  running = false;
+  clearInterval(intervalId);
+};
+
+document.getElementById('inject').onclick = () => {
+  // inject a fault burst for a few steps
+  let steps = 6;
+  let cnt = 0;
+  const t = setInterval(()=> {
+    simulateStep(true);
+    cnt++; if(cnt>=steps) clearInterval(t);
+  }, 600);
+};
+
+// Simple rule-based detector (for demo). You can replace with ML later.
+function runDetector(r) {
+  // compute short-window deltas from last N points
+  const len = datasets.current.length;
+  const prev = len>1 ? datasets.current[len-2] : r.current;
+  const curDelta = r.current - prev;
+  const tempDelta = (datasets.temp.length>1 ? r.temp - datasets.temp[datasets.temp.length-2] : 0);
+
+  let electricalScore = 0;
+  let gasScore = 0;
+  let reasons = [];
+
+  // Rules (demo):
+  // - big current spike + temp rise + voltage dip => high electrical risk
+  if (curDelta > 2.5) { electricalScore += 0.5; reasons.push('Current spike'); }
+  if (tempDelta > 1.8) { electricalScore += 0.25; reasons.push('Temperature rising fast'); }
+  if (r.voltage < 200) { electricalScore += 0.25; reasons.push('Voltage dip'); }
+  if (r.smoke && r.smoke>200) { electricalScore = Math.min(1,electricalScore+0.4); reasons.push('Smoke detected'); }
+
+  // Gas rules
+  if (r.gas > 150) { gasScore += 0.7; reasons.push('High gas concentration'); }
+  if (r.gas > 80 && r.temp > 40) { gasScore += 0.2; reasons.push('Gas + Heat'); }
+
+  // combine
+  const finalScore = Math.max(electricalScore, gasScore);
+  updateRiskUI(finalScore, reasons, electricalScore>gasScore ? 'Electrical' : 'Gas', {electricalScore, gasScore});
+  if(finalScore > 0.6) {
+    addAlert(finalScore, reasons);
+  }
+}
+
+function updateRiskUI(score, reasons, dominant, scores) {
+  const badge = document.getElementById('riskBadge');
+  if(score > 0.7) { badge.className='badge red'; badge.innerText='CRITICAL'; }
+  else if(score > 0.4) { badge.className='badge yellow'; badge.innerText='MEDIUM'; }
+  else { badge.className='badge green'; badge.innerText='LOW'; }
+  document.getElementById('explain').innerText = `Dominant risk: ${dominant} | Scores — electrical: ${scores.electricalScore.toFixed(2)}, gas: ${scores.gasScore.toFixed(2)} | Reasons: ${reasons.join(', ') || '—'}`;
+}
+
+function addAlert(score, reasons) {
+  const a = document.getElementById('alerts');
+  const el = document.createElement('div');
+  el.style.borderTop = '1px solid #eee';
+  el.style.padding = '8px 4px';
+  el.innerHTML = `<strong>${new Date().toLocaleTimeString()}</strong> — <span style="color:#c0392b">ALERT</span> (score: ${score.toFixed(2)})<br><span class="small">Reasons: ${reasons.join(', ')}</span>`;
+  a.prepend(el);
+}
+
+// Initialize with some normal points
+for(let i=0;i<12;i++) simulateStep(false);
+
+</script>
+</body>
+</html>
